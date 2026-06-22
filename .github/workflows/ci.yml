@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  schedule:
+    - cron: "0 12 * * *" # daily live smoke, 12:00 UTC (after the day-ahead auction clears)
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests (py${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.14"] # supported floor + shipped (Docker) version
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -r requirements.txt pytest
+      - run: pytest -q
+
+  # Live smoke hits the real euenergy.live API, so it needs the EUENERGY_TOKEN secret.
+  # This guard lets the job skip cleanly (instead of failing) on forks/repos without it,
+  # and limits automatic runs to main, the daily schedule, and manual dispatch — never PRs.
+  live-smoke-guard:
+    name: Check live-smoke credentials
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          TOKEN: ${{ secrets.EUENERGY_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::EUENERGY_TOKEN secret not set — skipping live smoke."
+          fi
+
+  live-smoke:
+    name: Live smoke (real euenergy.live API)
+    needs: [test, live-smoke-guard]
+    if: needs.live-smoke-guard.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    env:
+      EUENERGY_TOKEN: ${{ secrets.EUENERGY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: pip install -r requirements.txt
+      - run: python live_smoke.py

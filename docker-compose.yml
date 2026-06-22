@@ -1,0 +1,13 @@
+# Read-only euenergy.live MCP server, streamable HTTP at http://localhost:3000/mcp.
+# The API token (EUENERGY_TOKEN) comes from secret.env (gitignored).
+services:
+  euenergy-mcp:
+    build: .
+    image: euenergy-mcp
+    restart: unless-stopped
+    env_file: secret.env
+    # Prices and hour timestamps are UTC; TZ only affects log readability.
+    environment:
+      TZ: ${TZ:-UTC}
+    ports:
+      - "${HOST_PORT:-3000}:3000"
